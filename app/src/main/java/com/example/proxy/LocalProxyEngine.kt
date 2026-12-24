@@ -111,15 +111,17 @@ class LocalProxyEngine(
         }
     }
 
-    fun stop() {
-        BridgeStateHolder.setStopping()
+    fun stop(resetState: Boolean = true) {
+        if (resetState) BridgeStateHolder.setStopping()
         runCatching { socksServer?.close() }
         runCatching { httpServer?.close() }
         socksJob?.cancel()
         httpJob?.cancel()
         scope.cancel()
-        BridgeStateHolder.setDisconnected()
-        BridgeStateHolder.log(LogLevel.INFO, "پل ارتباطی متوقف شد.")
+        if (resetState) {
+            BridgeStateHolder.setDisconnected()
+            BridgeStateHolder.log(LogLevel.INFO, "پل ارتباطی متوقف شد.")
+        }
     }
 
     private suspend fun handleSocks5Client(client: Socket) {

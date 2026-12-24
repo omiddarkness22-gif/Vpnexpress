@@ -172,10 +172,19 @@ fun BridgeScreen(
                             color = TextSecondary
                         )
                     }
-                    StatusBadge(
-                        text = if (uiState.settings.allowLan) "حالت LAN" else "فقط محلی",
-                        color = if (uiState.settings.allowLan) AmberWarning else CyanPrimary
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        StatusBadge(
+                            text = if (uiState.settings.allowLan) "حالت LAN" else "فقط محلی",
+                            color = if (uiState.settings.allowLan) AmberWarning else CyanPrimary
+                        )
+                        StatusBadge(
+                            text = if (uiState.isXrayCoreAvailable) "هسته Xray فعال" else "حالت سبک Kotlin",
+                            color = if (uiState.isXrayCoreAvailable) EmeraldSecondary else TextMuted
+                        )
+                    }
                 }
             }
 
@@ -197,6 +206,7 @@ fun BridgeScreen(
                     selectedProfileName = uiState.selectedProfile?.name,
                     uptimeText = formatDuration(runtime.startedAtMillis, nowMillis),
                     errorMessage = runtime.errorMessage,
+                    onOpenExport = { onNavigateTab(AppTab.EXPRESS) },
                     onToggle = onToggleBridge
                 )
             }
@@ -249,29 +259,29 @@ fun BridgeScreen(
                                 }
                                 LtrContent {
                                     Text(
-                                        text = "${selected.host}:${selected.port} • ${selected.transportSummary}",
+                                        text = "${selected.host}:${selected.port}",
                                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                                         color = TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (selected.supportLevel == EngineSupportLevel.EXPORT_REQUIRED) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.WarningAmber,
-                                            contentDescription = null,
-                                            tint = AmberWarning,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "نیازمند خروجی Xray (از تب اکسپرس)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = AmberWarning
-                                        )
-                                    }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    StatusBadge(text = selected.transportSummary, color = TextSecondary)
+                                    val needsXrayExport = !uiState.isXrayCoreAvailable &&
+                                        selected.supportLevel == EngineSupportLevel.EXPORT_REQUIRED
+                                    StatusBadge(
+                                        text = when {
+                                            uiState.isXrayCoreAvailable -> "پشتیبانی کامل Xray"
+                                            needsXrayExport -> "نیازمند هسته Xray"
+                                            else -> "موتور بومی"
+                                        },
+                                        color = if (needsXrayExport) AmberWarning else EmeraldSecondary
+                                    )
                                 }
                             } else {
                                 Text(
@@ -535,6 +545,7 @@ private fun ConnectOrbSection(
     selectedProfileName: String?,
     uptimeText: String,
     errorMessage: String?,
+    onOpenExport: () -> Unit,
     onToggle: () -> Unit
 ) {
     val isRunning = status == BridgeStatus.RUNNING
@@ -665,12 +676,43 @@ private fun ConnectOrbSection(
                 }
             }
         } else if (status == BridgeStatus.ERROR && !errorMessage.isNullOrBlank()) {
-            Text(
-                text = errorMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = CoralError,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = CoralError.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, CoralError.copy(alpha = 0.4f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = CoralError,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CoralError
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenExport,
+                        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberWarning),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("مشاهده خروجی Xray و راهنما", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
         } else {
             Text(
                 text = if (selectedProfileName != null) {

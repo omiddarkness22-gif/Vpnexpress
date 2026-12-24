@@ -58,6 +58,16 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Bundle Xray-core (libv2ray.aar) for VLESS Reality/XTLS/gRPC
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" \
+            -o app/libs/libv2ray.aar
+          ls -lh app/libs/libv2ray.aar
+          unzip -l app/libs/libv2ray.aar | head -n 15
+
       - name: Decode release keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}

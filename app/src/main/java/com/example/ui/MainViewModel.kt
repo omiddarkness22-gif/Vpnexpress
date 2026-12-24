@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppPreferences
 import com.example.data.BridgeSettings
 import com.example.data.ConfigParser
+import com.example.data.EngineSupportLevel
 import com.example.data.ParseResult
 import com.example.data.TunnelDatabase
 import com.example.data.TunnelProfile
@@ -18,6 +19,7 @@ import com.example.proxy.DualBridgeService
 import com.example.proxy.LogLevel
 import com.example.proxy.NetworkDiagnostics
 import com.example.proxy.ProxyProbeResult
+import com.example.proxy.XrayCoreEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +46,7 @@ data class MainUiState(
     val probe: ProxyProbeResult = ProxyProbeResult(),
     val pingingIds: Set<Long> = emptySet(),
     val isPingingAll: Boolean = false,
+    val isXrayCoreAvailable: Boolean = false,
     val userMessage: String? = null
 )
 
@@ -51,6 +54,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val context = application.applicationContext
     private val repository = TunnelRepository(TunnelDatabase.getInstance(context).tunnelDao())
     private val preferences = AppPreferences(context)
+    private val xrayAvailable = XrayCoreEngine.isAvailable
 
     private val _selectedTab = MutableStateFlow(AppTab.BRIDGE)
     private val _probe = MutableStateFlow(ProxyProbeResult())
@@ -93,12 +97,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             probe = aux.probe,
             pingingIds = aux.pingingIds,
             isPingingAll = aux.isPingingAll,
+            isXrayCoreAvailable = xrayAvailable,
             userMessage = aux.userMessage
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = MainUiState()
+        initialValue = MainUiState(isXrayCoreAvailable = xrayAvailable)
     )
 
     private data class AuxState(
@@ -160,6 +165,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectProfile(id: Long) {
         viewModelScope.launch {
             preferences.setSelectedProfileId(id)
+            if (BridgeStateHolder.state.value.status == BridgeStatus.ERROR) {
+                BridgeStateHolder.setDisconnected()
+            }
         }
     }
 
@@ -176,13 +184,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedTab.value = AppTab.CONFIGS
                 return
             }
-            DualBridgeService.start(
-                context = context,
-                profileId = profile.id,
-                socksPort = current.settings.socksPort,
-                httpPort = current.settings.httpPort,
-                allowLan = current.settings.allowLan
-            )
+            if (!xrayAvailable && profile.supportLevel == EngineSupportLevel.EXPORT_REQUIRED) {
+                val msg = "این کانفیگ (${profile.transportSummary}) نیازمند هسته Xray است که در این نسخه نصب نشده. نسخه جدید با هسته Xray را از گیتهاب بیلد کنید یا از تب اکسپرس خروجی JSON بگیرید."
+                BridgeStateHolder.setError(msg)
+                _userMessage.value = msg
+                return
+            }
+            runCatching {
+                DualBridgeService.start(
+                    context = context,
+                    profileId = profile.id,
+                    socksPort = current.settings.socksPort,
+                    httpPort = current.settings.httpPort,
+                    allowLan = current.settings.allowLan
+                )
+            }.onFailure { err ->
+                val msg = "خطا در اجرای سرویس: ${err.message ?: "نامشخص"}"
+                BridgeStateHolder.setError(msg)
+                _userMessage.value = msg
+            }
         }
     }
 

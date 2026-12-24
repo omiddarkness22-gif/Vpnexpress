@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.EngineSupportLevel
 import com.example.data.TunnelDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,10 @@ import kotlinx.coroutines.launch
 
 class DualBridgeService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var engine: LocalProxyEngine? = null
+    private var localEngine: LocalProxyEngine? = null
+    private var xrayEngine: XrayCoreEngine? = null
+    @Volatile
+    private var failedWithError = false
 
     override fun onCreate() {
         super.onCreate()
@@ -32,63 +36,83 @@ class DualBridgeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopEngine()
+                failedWithError = false
+                stopEngines(resetState = true)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
 
             ACTION_START -> {
+                failedWithError = false
                 val profileId = intent.getLongExtra(EXTRA_PROFILE_ID, -1L)
                 val socksPort = intent.getIntExtra(EXTRA_SOCKS_PORT, 10808)
                 val httpPort = intent.getIntExtra(EXTRA_HTTP_PORT, 10809)
                 val allowLan = intent.getBooleanExtra(EXTRA_ALLOW_LAN, false)
 
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification("در حال راه‌اندازی پل ارتباطی...", socksPort, httpPort)
-                )
+                try {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        buildNotification("در حال راه‌اندازی پل ارتباطی...", socksPort, httpPort)
+                    )
+                } catch (e: Exception) {
+                    failAndStop("خطای شروع سرویس پس‌زمینه: ${e.message ?: "نامشخص"}")
+                    return START_NOT_STICKY
+                }
 
                 if (profileId <= 0L) {
-                    BridgeStateHolder.setError("ابتدا یک کانفیگ Shadowsocks یا VLESS انتخاب کنید.")
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    failAndStop("ابتدا یک کانفیگ Shadowsocks یا VLESS انتخاب کنید.")
                     return START_NOT_STICKY
                 }
 
                 serviceScope.launch {
                     try {
-                        stopEngine()
+                        stopEngines(resetState = false)
                         val profile = TunnelDatabase.getInstance(applicationContext)
                             .tunnelDao()
                             .getById(profileId)
                         if (profile == null) {
-                            BridgeStateHolder.setError("کانفیگ انتخاب‌شده پیدا نشد.")
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
+                            failAndStop("کانفیگ انتخاب‌شده پیدا نشد.")
                             return@launch
                         }
 
-                        val newEngine = LocalProxyEngine(
-                            profile = profile,
-                            socksPort = socksPort,
-                            httpPort = httpPort,
-                            allowLan = allowLan
-                        )
-                        engine = newEngine
-                        newEngine.start()
+                        val useXrayCore = XrayCoreEngine.isAvailable
+                        if (useXrayCore) {
+                            val engine = XrayCoreEngine(
+                                context = applicationContext,
+                                profile = profile,
+                                socksPort = socksPort,
+                                httpPort = httpPort,
+                                allowLan = allowLan
+                            )
+                            xrayEngine = engine
+                            engine.start()
+                        } else {
+                            if (profile.supportLevel == EngineSupportLevel.EXPORT_REQUIRED) {
+                                failAndStop(
+                                    "کانفیگ ${profile.transportSummary} نیازمند هسته Xray است. از تب «اکسپرس» خروجی JSON بگیرید یا APK جدید را از گیتهاب (با هسته Xray) نصب کنید."
+                                )
+                                return@launch
+                            }
+                            val engine = LocalProxyEngine(
+                                profile = profile,
+                                socksPort = socksPort,
+                                httpPort = httpPort,
+                                allowLan = allowLan
+                            )
+                            localEngine = engine
+                            engine.start()
+                        }
 
                         val bindLabel = if (allowLan) "0.0.0.0" else "127.0.0.1"
+                        val engineTag = if (useXrayCore) "Xray" else "Native"
                         updateNotification(
-                            "متصل به ${profile.name} • $bindLabel",
+                            "[$engineTag] ${profile.name} • $bindLabel",
                             socksPort,
                             httpPort
                         )
                     } catch (e: Exception) {
-                        BridgeStateHolder.setError(e.message ?: "خطا در راه‌اندازی پل ارتباطی")
-                        stopEngine()
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        failAndStop(e.message ?: "خطا در راه‌اندازی پل ارتباطی")
                     }
                 }
             }
@@ -96,17 +120,27 @@ class DualBridgeService : Service() {
         return START_STICKY
     }
 
+    private fun failAndStop(message: String) {
+        failedWithError = true
+        stopEngines(resetState = false)
+        BridgeStateHolder.setError(message)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+    }
+
     override fun onDestroy() {
-        stopEngine()
+        stopEngines(resetState = !failedWithError)
         serviceScope.cancel()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun stopEngine() {
-        engine?.stop()
-        engine = null
+    private fun stopEngines(resetState: Boolean) {
+        xrayEngine?.stop(resetState = resetState)
+        xrayEngine = null
+        localEngine?.stop(resetState = resetState)
+        localEngine = null
     }
 
     private fun ensureNotificationChannel() {

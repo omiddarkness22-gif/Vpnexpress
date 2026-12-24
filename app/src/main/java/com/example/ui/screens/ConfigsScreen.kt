@@ -213,6 +213,7 @@ fun ConfigsScreen(
                             profile = profile,
                             isSelected = isSelected,
                             isPinging = isPinging,
+                            isXrayAvailable = uiState.isXrayCoreAvailable,
                             onSelect = { onSelectProfile(profile.id) },
                             onPing = { onPingProfile(profile) },
                             onCopyUri = {
@@ -356,6 +357,7 @@ private fun ProfileCard(
     profile: TunnelProfile,
     isSelected: Boolean,
     isPinging: Boolean,
+    isXrayAvailable: Boolean,
     onSelect: () -> Unit,
     onPing: () -> Unit,
     onCopyUri: () -> Unit,
@@ -430,9 +432,14 @@ private fun ProfileCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusBadge(text = profile.transportSummary, color = TextSecondary)
+                    val needsExport = !isXrayAvailable && profile.supportLevel == EngineSupportLevel.EXPORT_REQUIRED
                     StatusBadge(
-                        text = if (profile.supportLevel == EngineSupportLevel.FULL_NATIVE) "موتور بومی" else "خروجی Xray",
-                        color = if (profile.supportLevel == EngineSupportLevel.FULL_NATIVE) EmeraldSecondary else AmberWarning
+                        text = when {
+                            isXrayAvailable -> "پشتیبانی کامل Xray"
+                            needsExport -> "نیازمند هسته Xray"
+                            else -> "موتور بومی"
+                        },
+                        color = if (needsExport) AmberWarning else EmeraldSecondary
                     )
                 }
 
