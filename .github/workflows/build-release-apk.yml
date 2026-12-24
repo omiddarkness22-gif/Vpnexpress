@@ -36,17 +36,23 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Accept Android SDK licenses & install required platform
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
-          TARGET_PLATFORM=$(sdkmanager --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::warning::sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            exit 0
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          TARGET_PLATFORM=$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
           if [ -n "$TARGET_PLATFORM" ]; then
             echo "Installing $TARGET_PLATFORM"
-            sdkmanager "$TARGET_PLATFORM"
+            yes | "$SDKMANAGER" "$TARGET_PLATFORM" || true
           fi
 
       - name: Set up Gradle
