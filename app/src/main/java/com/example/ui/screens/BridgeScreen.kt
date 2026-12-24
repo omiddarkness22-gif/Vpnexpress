@@ -100,6 +100,7 @@ import kotlinx.coroutines.delay
 fun BridgeScreen(
     uiState: MainUiState,
     onToggleBridge: () -> Unit,
+    onSetVpnMode: (Boolean) -> Unit,
     onNavigateTab: (AppTab) -> Unit,
     onLaunchExpress: () -> Unit,
     onRunProbe: () -> Unit,
@@ -110,7 +111,8 @@ fun BridgeScreen(
     val runtime = uiState.runtime
     val isRunning = runtime.status == BridgeStatus.RUNNING
     val isStarting = runtime.status == BridgeStatus.STARTING
-    val isBothActive = isRunning && uiState.companion.isAnyVpnActive
+    val isSystemVpn = if (isRunning || isStarting) runtime.isVpnMode else uiState.settings.useVpnMode
+    val isBothActive = isRunning && (isSystemVpn || uiState.companion.isAnyVpnActive)
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(isRunning, runtime.startedAtMillis) {
@@ -194,8 +196,71 @@ fun BridgeScreen(
                     isBridgeRunning = isRunning,
                     isSecondVpnActive = uiState.companion.isAnyVpnActive,
                     protocolBadge = uiState.selectedProfile?.protocolEnum?.shortBadge ?: "SS/VLESS",
-                    localEndpoint = ":${uiState.settings.socksPort}"
+                    localEndpoint = if (isSystemVpn) "tun0" else ":${uiState.settings.socksPort}",
+                    isSystemVpnMode = isSystemVpn
                 )
+            }
+
+            // Mode Switcher: Full System VPN vs Local Proxy
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, ObsidianOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val vpnSelected = uiState.settings.useVpnMode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mode_vpn_button")
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSetVpnMode(true) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (vpnSelected) EmeraldSecondary.copy(alpha = 0.2f) else Color.Transparent,
+                            border = if (vpnSelected) BorderStroke(1.dp, EmeraldSecondary.copy(alpha = 0.6f)) else null
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = "VPN کل سیستم",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (vpnSelected) EmeraldSecondary else TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mode_proxy_button")
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSetVpnMode(false) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!vpnSelected) CyanPrimary.copy(alpha = 0.2f) else Color.Transparent,
+                            border = if (!vpnSelected) BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.6f)) else null
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = "پروکسی محلی",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (!vpnSelected) CyanPrimary else TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Central Connect Orb
@@ -203,6 +268,7 @@ fun BridgeScreen(
                 ConnectOrbSection(
                     status = runtime.status,
                     isBothActive = isBothActive,
+                    isSystemVpn = isSystemVpn,
                     selectedProfileName = uiState.selectedProfile?.name,
                     uptimeText = formatDuration(runtime.startedAtMillis, nowMillis),
                     errorMessage = runtime.errorMessage,
@@ -413,15 +479,29 @@ fun BridgeScreen(
                             )
                         }
 
-                        Text(
-                            text = if (uiState.companion.isExpressInstalled) {
-                                "اپلیکیشن ExpressVPN روی گوشی شما نصب است. چون DualBridge از VpnService استفاده نمی‌کند، می‌توانید هم‌زمان VPN دوم را اجرا کنید."
-                            } else {
-                                "برای اتصال به ExpressVPN از طریق این پل، راهنمای اتصال با OpenVPN یا هات‌اسپات را در تب «اکسپرس» ببینید."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AmberWarning.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = AmberWarning,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "اپ رسمی ExpressVPN (حالت Lightway) از پروکسی محلی پشتیبانی نمی‌کند و IP ایران را نشان می‌دهد. برای گرفتن IP واقعی ExpressVPN روی همین گوشی، فایل .ovpn اکسپرس را در تب «اکسپرس» اصلاح و در OpenVPN Connect اجرا کنید.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -460,10 +540,7 @@ fun BridgeScreen(
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    if (uiState.companion.isExpressInstalled) onLaunchExpress()
-                                    else onNavigateTab(AppTab.EXPRESS)
-                                },
+                                onClick = { onNavigateTab(AppTab.EXPRESS) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("express_action_button"),
@@ -473,15 +550,12 @@ fun BridgeScreen(
                                 contentPadding = PaddingValues(vertical = 12.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    imageVector = Icons.Rounded.Shield,
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (uiState.companion.isExpressInstalled) "اجرای Express" else "راهنمای اتصال",
-                                    maxLines = 1
-                                )
+                                Text("ساخت فایل .ovpn", maxLines = 1)
                             }
                         }
 
@@ -542,6 +616,7 @@ fun BridgeScreen(
 private fun ConnectOrbSection(
     status: BridgeStatus,
     isBothActive: Boolean,
+    isSystemVpn: Boolean,
     selectedProfileName: String?,
     uptimeText: String,
     errorMessage: String?,
@@ -642,11 +717,11 @@ private fun ConnectOrbSection(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = when (status) {
-                            BridgeStatus.RUNNING -> "فعال (توقف)"
+                            BridgeStatus.RUNNING -> if (isSystemVpn) "VPN فعال (قطع)" else "فعال (توقف)"
                             BridgeStatus.STARTING -> "در حال شروع..."
                             BridgeStatus.STOPPING -> "در حال توقف..."
                             BridgeStatus.ERROR -> "تلاش مجدد"
-                            BridgeStatus.DISCONNECTED -> "شروع پل"
+                            BridgeStatus.DISCONNECTED -> if (isSystemVpn) "شروع VPN" else "شروع پل"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = if (isRunning) accent else MaterialTheme.colorScheme.onSurface

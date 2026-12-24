@@ -1,8 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -115,6 +117,35 @@ private fun DualBridgeApp(viewModel: MainViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { /* Service still runs cleanly even if notification permission is declined */ }
 
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.startVpnServiceNow()
+        } else {
+            viewModel.notifyMessage("اجازه ساخت VPN داده نشد.")
+        }
+    }
+
+    val onToggleWithVpnCheck: () -> Unit = {
+        val status = uiState.runtime.status
+        val wantsStartVpn = status != com.example.proxy.BridgeStatus.RUNNING &&
+            status != com.example.proxy.BridgeStatus.STARTING &&
+            uiState.settings.useVpnMode &&
+            uiState.isXrayCoreAvailable &&
+            uiState.selectedProfile != null
+        if (wantsStartVpn) {
+            val prepareIntent = VpnService.prepare(context)
+            if (prepareIntent != null) {
+                vpnPermissionLauncher.launch(prepareIntent)
+            } else {
+                viewModel.startVpnServiceNow()
+            }
+        } else {
+            viewModel.toggleBridge()
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -222,7 +253,8 @@ private fun DualBridgeApp(viewModel: MainViewModel) {
                         when (tab) {
                             AppTab.BRIDGE -> BridgeScreen(
                                 uiState = uiState,
-                                onToggleBridge = viewModel::toggleBridge,
+                                onToggleBridge = onToggleWithVpnCheck,
+                                onSetVpnMode = viewModel::setUseVpnMode,
                                 onNavigateTab = viewModel::selectTab,
                                 onLaunchExpress = viewModel::launchExpressVpn,
                                 onRunProbe = viewModel::runProxyProbe,

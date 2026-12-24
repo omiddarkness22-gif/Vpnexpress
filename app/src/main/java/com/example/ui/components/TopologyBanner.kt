@@ -51,7 +51,8 @@ fun TopologyChainCard(
     isSecondVpnActive: Boolean,
     protocolBadge: String,
     localEndpoint: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSystemVpnMode: Boolean = false
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "topology_pulse")
     val pulse by infiniteTransition.animateFloat(
@@ -64,6 +65,9 @@ fun TopologyChainCard(
         label = "pulse_progress"
     )
 
+    val secondActive = isSecondVpnActive && !isSystemVpnMode
+    val fullyConnected = isBridgeRunning && (isSystemVpnMode || secondActive)
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -71,7 +75,7 @@ fun TopologyChainCard(
         border = BorderStroke(
             width = 1.dp,
             color = when {
-                isBridgeRunning && isSecondVpnActive -> EmeraldSecondary.copy(alpha = 0.45f)
+                fullyConnected -> EmeraldSecondary.copy(alpha = 0.45f)
                 isBridgeRunning -> CyanPrimary.copy(alpha = 0.35f)
                 else -> ObsidianOutline
             }
@@ -84,18 +88,19 @@ fun TopologyChainCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "مسیر زنجیره‌ای تانل دوگانه",
+                    text = if (isSystemVpnMode) "مسیر VPN کل سیستم" else "مسیر زنجیره‌ای تانل دوگانه",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 val stateLabel = when {
-                    isBridgeRunning && isSecondVpnActive -> "دوگانه فعال"
+                    isBridgeRunning && isSystemVpnMode -> "کل گوشی متصل"
+                    isBridgeRunning && secondActive -> "دوگانه فعال"
                     isBridgeRunning -> "آماده اتصال VPN دوم"
                     isSecondVpnActive -> "VPN دوم روشن"
                     else -> "آفلاین"
                 }
                 val stateColor = when {
-                    isBridgeRunning && isSecondVpnActive -> EmeraldSecondary
+                    fullyConnected -> EmeraldSecondary
                     isBridgeRunning -> CyanPrimary
                     isSecondVpnActive -> EmeraldSecondary
                     else -> TextMuted

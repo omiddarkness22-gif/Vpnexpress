@@ -30,7 +30,8 @@ object ConfigExporter {
         profile: TunnelProfile,
         socksPort: Int,
         httpPort: Int,
-        listenHost: String = "127.0.0.1"
+        listenHost: String = "127.0.0.1",
+        enableTun: Boolean = false
     ): String {
         val rawParams = parseRawUriQuery(profile.rawUri)
 
@@ -72,6 +73,51 @@ object ConfigExporter {
             }
         }
 
+        val tunInbound = if (enableTun) {
+            """
+                {
+                  "tag": "tun-in",
+                  "protocol": "tun",
+                  "settings": {
+                    "name": "tun0",
+                    "mtu": 1500,
+                    "userLevel": 0
+                  },
+                  "sniffing": {
+                    "enabled": true,
+                    "destOverride": ["http", "tls", "quic"],
+                    "routeOnly": true
+                  }
+                },
+            """.trimIndent() + "\n                "
+        } else {
+            ""
+        }
+
+        val routingBlock = if (enableTun) {
+            """
+              "routing": {
+                "domainStrategy": "AsIs",
+                "rules": [
+                  {
+                    "type": "field",
+                    "ip": [
+                      "127.0.0.0/8",
+                      "10.0.0.0/8",
+                      "172.16.0.0/12",
+                      "192.168.0.0/16",
+                      "169.254.0.0/16",
+                      "fc00::/7"
+                    ],
+                    "outboundTag": "direct"
+                  }
+                ]
+              },
+            """.trimIndent() + "\n"
+        } else {
+            ""
+        }
+
         return """
             {
               "log": { "loglevel": "warning" },
@@ -83,7 +129,7 @@ object ConfigExporter {
                 }
               },
               "inbounds": [
-                {
+                $tunInbound{
                   "tag": "socks-in",
                   "port": $socksPort,
                   "listen": "$listenHost",
@@ -91,7 +137,8 @@ object ConfigExporter {
                   "settings": { "auth": "noauth", "udp": true },
                   "sniffing": {
                     "enabled": true,
-                    "destOverride": ["http", "tls", "quic"]
+                    "destOverride": ["http", "tls", "quic"],
+                    "routeOnly": true
                   }
                 },
                 {
@@ -105,7 +152,8 @@ object ConfigExporter {
                 ${outbound.replace("\n", "\n                ")},
                 { "tag": "direct", "protocol": "freedom" },
                 { "tag": "block", "protocol": "blackhole" }
-              ]
+              ],
+              ${if (routingBlock.isNotBlank()) routingBlock.trimEnd().removeSuffix(",") else "\"routing\": { \"rules\": [] }"}
             }
         """.trimIndent()
     }

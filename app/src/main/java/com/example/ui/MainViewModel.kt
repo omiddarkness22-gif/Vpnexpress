@@ -16,6 +16,7 @@ import com.example.proxy.BridgeStateHolder
 import com.example.proxy.BridgeStatus
 import com.example.proxy.CompanionVpnStatus
 import com.example.proxy.DualBridgeService
+import com.example.proxy.DualBridgeVpnService
 import com.example.proxy.LogLevel
 import com.example.proxy.NetworkDiagnostics
 import com.example.proxy.ProxyProbeResult
@@ -175,7 +176,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = uiState.value
         val status = current.runtime.status
         if (status == BridgeStatus.RUNNING || status == BridgeStatus.STARTING) {
-            DualBridgeService.stop(context)
+            if (current.runtime.isVpnMode) {
+                DualBridgeVpnService.stop(context)
+            } else {
+                DualBridgeService.stop(context)
+            }
             _probe.value = ProxyProbeResult()
         } else {
             val profile = current.selectedProfile
@@ -185,24 +190,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             if (!xrayAvailable && profile.supportLevel == EngineSupportLevel.EXPORT_REQUIRED) {
-                val msg = "این کانفیگ (${profile.transportSummary}) نیازمند هسته Xray است که در این نسخه نصب نشده. نسخه جدید با هسته Xray را از گیتهاب بیلد کنید یا از تب اکسپرس خروجی JSON بگیرید."
+                val msg = "این کانفیگ (${profile.transportSummary}) نیازمند هسته Xray است که در این نسخه نصب نشده. نسخه جدید با هسته Xray را از گیتهاب بیلد کنید."
                 BridgeStateHolder.setError(msg)
                 _userMessage.value = msg
                 return
             }
-            runCatching {
-                DualBridgeService.start(
-                    context = context,
-                    profileId = profile.id,
-                    socksPort = current.settings.socksPort,
-                    httpPort = current.settings.httpPort,
-                    allowLan = current.settings.allowLan
-                )
-            }.onFailure { err ->
-                val msg = "خطا در اجرای سرویس: ${err.message ?: "نامشخص"}"
-                BridgeStateHolder.setError(msg)
-                _userMessage.value = msg
+            if (current.settings.useVpnMode) {
+                if (!xrayAvailable) {
+                    val msg = "حالت VPN کل سیستم نیازمند هسته Xray است. از حالت «پروکسی محلی» استفاده کنید یا نسخه Xray را از گیتهاب بیلد کنید."
+                    BridgeStateHolder.setError(msg)
+                    _userMessage.value = msg
+                    return
+                }
+                startVpnServiceNow()
+            } else {
+                runCatching {
+                    DualBridgeService.start(
+                        context = context,
+                        profileId = profile.id,
+                        socksPort = current.settings.socksPort,
+                        httpPort = current.settings.httpPort,
+                        allowLan = current.settings.allowLan
+                    )
+                }.onFailure { err ->
+                    val msg = "خطا در اجرای سرویس: ${err.message ?: "نامشخص"}"
+                    BridgeStateHolder.setError(msg)
+                    _userMessage.value = msg
+                }
             }
+        }
+    }
+
+    fun startVpnServiceNow() {
+        val current = uiState.value
+        val profile = current.selectedProfile ?: return
+        runCatching {
+            DualBridgeVpnService.start(
+                context = context,
+                profileId = profile.id,
+                socksPort = current.settings.socksPort,
+                httpPort = current.settings.httpPort,
+                allowLan = current.settings.allowLan
+            )
+        }.onFailure { err ->
+            val msg = "خطا در شروع سرویس VPN: ${err.message ?: "نامشخص"}"
+            BridgeStateHolder.setError(msg)
+            _userMessage.value = msg
         }
     }
 
@@ -322,6 +355,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "$modeMsg برای اعمال، پل را یک‌بار قطع و وصل کنید."
             } else {
                 modeMsg
+            }
+        }
+    }
+
+    fun setUseVpnMode(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = uiState.value
+            if (current.runtime.status == BridgeStatus.RUNNING || current.runtime.status == BridgeStatus.STARTING) {
+                if (current.runtime.isVpnMode) DualBridgeVpnService.stop(context)
+                else DualBridgeService.stop(context)
+                _probe.value = ProxyProbeResult()
+            }
+            preferences.setUseVpnMode(enabled)
+            _userMessage.value = if (enabled) {
+                "حالت VPN کل سیستم انتخاب شد (تمام ترافیک گوشی از تانل می‌گذرد)."
+            } else {
+                "حالت پروکسی محلی انتخاب شد (بدون اشغال اسلات VPN)."
             }
         }
     }

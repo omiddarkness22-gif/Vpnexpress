@@ -18,7 +18,8 @@ data class BridgeSettings(
     val socksPort: Int = 10808,
     val httpPort: Int = 10809,
     val allowLan: Boolean = false,
-    val preferHttpForOpenVpn: Boolean = false
+    val preferHttpForOpenVpn: Boolean = false,
+    val useVpnMode: Boolean = true
 )
 
 class AppPreferences(private val context: Context) {
@@ -28,6 +29,7 @@ class AppPreferences(private val context: Context) {
         val HTTP_PORT = intPreferencesKey("http_port")
         val ALLOW_LAN = booleanPreferencesKey("allow_lan")
         val PREFER_HTTP_OPENVPN = booleanPreferencesKey("prefer_http_openvpn")
+        val USE_VPN_MODE = booleanPreferencesKey("use_vpn_mode")
     }
 
     val settings: Flow<BridgeSettings> = context.dataStore.data.map { prefs ->
@@ -36,7 +38,8 @@ class AppPreferences(private val context: Context) {
             socksPort = prefs[Keys.SOCKS_PORT] ?: 10808,
             httpPort = prefs[Keys.HTTP_PORT] ?: 10809,
             allowLan = prefs[Keys.ALLOW_LAN] ?: false,
-            preferHttpForOpenVpn = prefs[Keys.PREFER_HTTP_OPENVPN] ?: false
+            preferHttpForOpenVpn = prefs[Keys.PREFER_HTTP_OPENVPN] ?: false,
+            useVpnMode = prefs[Keys.USE_VPN_MODE] ?: true
         )
     }
 
@@ -63,6 +66,12 @@ class AppPreferences(private val context: Context) {
     suspend fun setPreferHttpForOpenVpn(preferHttp: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PREFER_HTTP_OPENVPN] = preferHttp
+        }
+    }
+
+    suspend fun setUseVpnMode(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.USE_VPN_MODE] = enabled
         }
     }
 }

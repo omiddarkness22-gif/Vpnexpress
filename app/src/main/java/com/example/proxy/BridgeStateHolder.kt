@@ -47,6 +47,7 @@ data class BridgeRuntimeState(
     val socksPort: Int = 10808,
     val httpPort: Int = 10809,
     val allowLan: Boolean = false,
+    val isVpnMode: Boolean = false,
     val startedAtMillis: Long? = null,
     val bytesUp: Long = 0L,
     val bytesDown: Long = 0L,
@@ -71,7 +72,8 @@ object BridgeStateHolder {
         bindAddress: String,
         socksPort: Int,
         httpPort: Int,
-        allowLan: Boolean
+        allowLan: Boolean,
+        isVpnMode: Boolean = false
     ) {
         _state.update {
             it.copy(
@@ -83,6 +85,7 @@ object BridgeStateHolder {
                 socksPort = socksPort,
                 httpPort = httpPort,
                 allowLan = allowLan,
+                isVpnMode = isVpnMode,
                 bytesUp = 0L,
                 bytesDown = 0L,
                 activeConnections = 0,

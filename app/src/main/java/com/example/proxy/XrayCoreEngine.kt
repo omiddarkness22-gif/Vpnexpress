@@ -26,7 +26,9 @@ class XrayCoreEngine(
     private val profile: TunnelProfile,
     private val socksPort: Int,
     private val httpPort: Int,
-    private val allowLan: Boolean
+    private val allowLan: Boolean,
+    private val enableTun: Boolean = false,
+    private val tunFd: Int = 0
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var controller: Any? = null
@@ -41,7 +43,8 @@ class XrayCoreEngine(
             bindAddress = bindHost,
             socksPort = socksPort,
             httpPort = httpPort,
-            allowLan = allowLan
+            allowLan = allowLan,
+            isVpnMode = enableTun
         )
 
         val libClass = try {
@@ -95,7 +98,8 @@ class XrayCoreEngine(
             profile = profile,
             socksPort = socksPort,
             httpPort = httpPort,
-            listenHost = bindHost
+            listenHost = bindHost,
+            enableTun = enableTun
         )
 
         try {
@@ -110,14 +114,17 @@ class XrayCoreEngine(
                 startLoop2 != null -> {
                     val secondType = startLoop2.parameterTypes[1]
                     val tunArg: Any = if (secondType == Long::class.javaPrimitiveType || secondType == Long::class.java) {
-                        0L
+                        tunFd.toLong()
                     } else {
-                        0
+                        tunFd
                     }
                     startLoop2.invoke(instance, configJson, tunArg)
                 }
 
                 startLoop1 != null -> {
+                    if (enableTun) {
+                        throw IOException("نسخه libv2ray.aar فعلی از ورودی tunFd پشتیبانی نمی‌کند.")
+                    }
                     startLoop1.invoke(instance, configJson)
                 }
 
@@ -129,9 +136,10 @@ class XrayCoreEngine(
         }
 
         BridgeStateHolder.setRunning()
+        val modeLabel = if (enableTun) "VPN کل سیستم (tun0) + " else ""
         BridgeStateHolder.log(
             LogLevel.SUCCESS,
-            "هسته Xray روی $bindHost فعال شد (SOCKS5:$socksPort | HTTP:$httpPort)"
+            "${modeLabel}هسته Xray روی $bindHost فعال شد (SOCKS5:$socksPort | HTTP:$httpPort)"
         )
         BridgeStateHolder.log(
             LogLevel.INFO,

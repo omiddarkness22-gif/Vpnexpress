@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,13 +25,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +49,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.proxy.ConfigExporter
+import com.example.proxy.OvpnPatchResult
+import com.example.proxy.OvpnPatcher
 import com.example.ui.MainUiState
 import com.example.ui.components.LtrContent
 import com.example.ui.components.StatusBadge
@@ -65,6 +85,7 @@ import com.example.ui.theme.ObsidianOutline
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun ExpressGuideScreen(
@@ -76,10 +97,75 @@ fun ExpressGuideScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_dual_tunnel_banner_1798125958933)
     } else {
         null
+    }
+
+    var useHttpProxy by remember { mutableStateOf(false) }
+    var isPatching by remember { mutableStateOf(false) }
+    var patchResult by remember { mutableStateOf<OvpnPatchResult?>(null) }
+
+    val saveOvpnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { targetUri: Uri? ->
+        val content = patchResult?.patchedContent ?: return@rememberLauncherForActivityResult
+        if (targetUri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                onNotify("فایل اصلاح‌شده ذخیره شد. حالا در OpenVPN Connect وارد کنید.")
+            }.onFailure {
+                onNotify("خطا در ذخیره فایل: ${it.message}")
+            }
+        }
+    }
+
+    val pickOvpnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val fileName = runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull() ?: "expressvpn.ovpn"
+
+        val content = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+
+        if (content.isNullOrBlank()) {
+            onNotify("خواندن فایل .ovpn ناموفق بود.")
+            return@rememberLauncherForActivityResult
+        }
+
+        val upstreamHost = uiState.selectedProfile?.host.orEmpty()
+        val proxyPort = if (useHttpProxy) uiState.settings.httpPort else uiState.settings.socksPort
+
+        isPatching = true
+        scope.launch {
+            val result = OvpnPatcher.patchForDualBridge(
+                originalContent = content,
+                originalFileName = fileName,
+                upstreamHost = upstreamHost,
+                proxyHost = "127.0.0.1",
+                proxyPort = proxyPort,
+                useHttpProxy = useHttpProxy
+            )
+            isPatching = false
+            result.onSuccess {
+                patchResult = it
+                onNotify("فایل .ovpn با موفقیت برای تانل DualBridge اصلاح شد.")
+            }.onFailure {
+                onNotify(it.message ?: "خطا در اصلاح فایل .ovpn")
+            }
+        }
     }
 
     val lanHost = uiState.companion.localLanIpv4 ?: "192.168.43.1"
@@ -132,10 +218,10 @@ fun ExpressGuideScreen(
                             .align(Alignment.BottomStart)
                             .padding(16.dp)
                     ) {
-                        StatusBadge(text = "معماری بدون تداخل VPN", color = EmeraldSecondary)
+                        StatusBadge(text = "معماری واقعی بدون روت", color = EmeraldSecondary)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "راهنمای اتصال ExpressVPN روی تانل اول",
+                            text = "اتصال ExpressVPN از طریق تانل اول",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -143,12 +229,12 @@ fun ExpressGuideScreen(
                 }
             }
 
-            // Honest Android Technical Limitation Banner
+            // Why official ExpressVPN app showed Iran IP
             item {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = AmberWarning.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f))
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -163,12 +249,12 @@ fun ExpressGuideScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "محدودیت فنی اندروید (بدون روت)",
+                                text = "چرا اپ رسمی ExpressVPN هنوز IP ایران را نشان می‌دهد؟",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = AmberWarning
                             )
                             Text(
-                                text = "سیستم‌عامل اندروید در هر لحظه فقط اجازه فعال بودن یک VpnService را می‌دهد. به همین دلیل DualBridge از VpnService استفاده نمی‌کند و به شکل پروکسی محلی SOCKS5/HTTP اجرا می‌شود تا ExpressVPN بتواند هم‌زمان بالا بماند.",
+                                text = "اپ رسمی ExpressVPN (حالت Lightway UDP) هیچ تنظیمی برای عبور از پروکسی محلی 127.0.0.1:10808 ندارد و مستقیم از اینترنت سیم‌کارت (ایران) استفاده می‌کند. راه‌حل واقعی روی یک گوشی بدون روت، استفاده از فایل .ovpn رسمی ExpressVPN در برنامه OpenVPN Connect به‌صورت زنجیره‌ای با DualBridge است.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -177,47 +263,174 @@ fun ExpressGuideScreen(
                 }
             }
 
-            // Method 1: OpenVPN Connect + ExpressVPN .ovpn
+            // Method 1: 1-Tap Auto-Patcher for ExpressVPN .ovpn
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = ObsidianSurface,
-                    border = BorderStroke(1.dp, ObsidianOutline)
+                    border = BorderStroke(1.dp, EmeraldSecondary.copy(alpha = 0.45f))
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusBadge(text = "روش ۱", color = CyanPrimary)
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = null,
+                                tint = EmeraldSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "ExpressVPN از طریق فایل OpenVPN (روی همین گوشی)",
+                                text = "اصلاح خودکار فایل ExpressVPN (.ovpn)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+
                         Text(
-                            text = "از پنل حساب ExpressVPN فایل کانفیگ .ovpn را دانلود کرده، خطوط زیر را به آن اضافه کنید و داخل برنامه OpenVPN Connect اجرا نمایید. ترافیک ExpressVPN اول از تانل DualBridge عبور می‌کند و IP نهایی شما همان IP اکسپرس خواهد بود.",
+                            text = "۱) از سایت ExpressVPN (بخش Manual Setup) فایل .ovpn سرور دلخواه (مثل هلند) و Username/Password آن را بگیرید.\n۲) فایل را اینجا انتخاب کنید تا DualBridge خودکار پروکسی محلی، تبدیل UDP→TCP و ضدلوپ IP سرور VLESS/SS شما را اضافه کند.\n۳) فایل جدید را ذخیره کرده و داخل OpenVPN Connect اجرا کنید.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
 
-                        CodeSnippetBox(
-                            title = "SOCKS5 (پیشنهادی)",
-                            code = openVpnSocks,
-                            onCopy = {
-                                copyToClipboard(context, "OpenVPN SOCKS", openVpnSocks)
-                                onNotify("کد socks-proxy کپی شد.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !useHttpProxy,
+                                onClick = { useHttpProxy = false },
+                                label = { Text("SOCKS5 (${uiState.settings.socksPort})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyanPrimary.copy(alpha = 0.2f),
+                                    selectedLabelColor = CyanPrimary
+                                )
+                            )
+                            FilterChip(
+                                selected = useHttpProxy,
+                                onClick = { useHttpProxy = true },
+                                label = { Text("HTTP (${uiState.settings.httpPort})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyanPrimary.copy(alpha = 0.2f),
+                                    selectedLabelColor = CyanPrimary
+                                )
+                            )
+                        }
+
+                        Button(
+                            onClick = { pickOvpnLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isPatching,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("patch_ovpn_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldSecondary,
+                                contentColor = ObsidianBg
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(vertical = 12.dp)
+                        ) {
+                            if (isPatching) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ObsidianBg
+                                )
+                            } else {
+                                Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(19.dp))
                             }
-                        )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("انتخاب و اصلاح خودکار فایل .ovpn")
+                        }
+
+                        AnimatedVisibility(visible = patchResult != null) {
+                            val result = patchResult
+                            if (result != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = EmeraldSecondary.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, EmeraldSecondary.copy(alpha = 0.4f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.Top) {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = EmeraldSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = result.summaryFa,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+
+                                        if (result.hadUdpPort1195) {
+                                            Row(verticalAlignment = Alignment.Top) {
+                                                Icon(
+                                                    Icons.Rounded.WarningAmber,
+                                                    contentDescription = null,
+                                                    tint = AmberWarning,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "نکته: اگر در OpenVPN با پورت 1195 متصل نشد، از ExpressVPN نسخه TCP را انتخاب کنید یا در فایل پورت را روی 443 قرار دهید.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = AmberWarning
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "مهم: داخل OpenVPN Connect در بخش Apps/Bypass حتماً اپلیکیشن DualBridge را مستثنی (Exclude) کنید تا ارتباط قطع نشود.",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = CyanPrimary
+                                        )
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = { saveOvpnLauncher.launch(result.suggestedFileName) },
+                                                modifier = Modifier.weight(1f),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = CyanPrimary,
+                                                    contentColor = ObsidianBg
+                                                ),
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(17.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("ذخیره فایل", maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    copyToClipboard(context, result.suggestedFileName, result.patchedContent)
+                                                    onNotify("متن فایل اصلاح‌شده کپی شد.")
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("کپی متن", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         CodeSnippetBox(
-                            title = "HTTP Proxy (جایگزین)",
-                            code = openVpnHttp,
+                            title = if (useHttpProxy) "خطوط تزریقی HTTP Proxy" else "خطوط تزریقی SOCKS5 Proxy",
+                            code = if (useHttpProxy) openVpnHttp else openVpnSocks,
                             onCopy = {
-                                copyToClipboard(context, "OpenVPN HTTP", openVpnHttp)
-                                onNotify("کد http-proxy کپی شد.")
+                                val text = if (useHttpProxy) openVpnHttp else openVpnSocks
+                                copyToClipboard(context, "OpenVPN Proxy", text)
+                                onNotify("کد پروکسی OpenVPN کپی شد.")
                             }
                         )
 
@@ -287,7 +500,7 @@ fun ExpressGuideScreen(
                             )
                         }
                         Text(
-                            text = "اگر می‌خواهید از اپ رسمی ExpressVPN روی لپ‌تاپ یا گوشی دوم استفاده کنید، اشتراک‌گذاری LAN را روشن کرده و هات‌اسپات را فعال کنید. سپس در دستگاه دوم پروکسی را روی آدرس زیر تنظیم کنید:",
+                            text = "برای استفاده روی لپ‌تاپ/گوشی دوم، اشتراک‌گذاری LAN را روشن کرده و هات‌اسپات را فعال کنید. سپس پروکسی سیستم دستگاه دوم را روی آدرس زیر بگذارید:",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -341,7 +554,7 @@ fun ExpressGuideScreen(
                 }
             }
 
-            // Method 3: Xray JSON Export (for Reality/gRPC or desktop)
+            // Method 3: Xray JSON Export
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -361,7 +574,7 @@ fun ExpressGuideScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "خروجی JSON برای هسته Xray (مناسب Reality / gRPC)",
+                                text = "خروجی JSON هسته Xray (نسخه v26+)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
