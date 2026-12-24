@@ -1,0 +1,104 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug:
+    name: Build DualBridge Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install required platform
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          TARGET_PLATFORM=$(sdkmanager --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
+          if [ -n "$TARGET_PLATFORM" ]; then
+            echo "Installing $TARGET_PLATFORM"
+            sdkmanager "$TARGET_PLATFORM"
+          else
+            echo "platforms;android-37 not listed in current channel; letting Gradle resolve SDK components."
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore debug signing keystore
+        run: |
+          set -euo pipefail
+          if [ -f "debug.keystore.base64" ]; then
+            tr -d ' \r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated temporary debug.keystore"
+          fi
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Locate generated APK
+        id: apk
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::No debug APK found under app/build/outputs/apk/debug"
+            exit 1
+          fi
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_PATH"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DualBridge-debug-apk
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Add build summary
+        if: always()
+        run: |
+          if [ -n "${{ steps.apk.outputs.path }}" ]; then
+            echo "### ✅ DualBridge Debug APK آماده است" >> "$GITHUB_STEP_SUMMARY"
+            echo "فایل \`${{ steps.apk.outputs.path }}\` در بخش **Artifacts** با نام **DualBridge-debug-apk** قابل دانلود است." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ❌ بیلد ناموفق بود" >> "$GITHUB_STEP_SUMMARY"
+            echo "لاگ‌های مرحله **Build Debug APK** را بررسی کنید." >> "$GITHUB_STEP_SUMMARY"
+          fi

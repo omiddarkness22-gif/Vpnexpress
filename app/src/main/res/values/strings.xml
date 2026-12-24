@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">DualBridge</string>
+    <string name="nav_bridge">پل ارتباطی</string>
+    <string name="nav_configs">کانفیگ‌ها</string>
+    <string name="nav_express">اکسپرس</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="notif_channel_name">وضعیت تانل DualBridge</string>
+    <string name="notif_channel_desc">نمایش وضعیت فعال بودن پروکسی محلی هم‌زمان با VPN دوم</string>
+    <string name="notif_title_active">پل ارتباطی فعال است</string>
+    <string name="notif_action_stop">قطع اتصال</string>
+</resources>

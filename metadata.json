@@ -1,0 +1,6 @@
+{
+  "name": "DualBridge",
+  "description": "Shadowsocks and VLESS local proxy bridge designed to run alongside ExpressVPN on Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
